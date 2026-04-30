@@ -1,0 +1,88 @@
+import pandas as pd
+import yfinance as yf
+
+def get_ticker(ticker, start, end):
+    data = yf.download(ticker, start=start, end=end)
+    if isinstance(data.columns, pd.MultiIndex):
+        data.columns = data.columns.droplevel(1)
+    return data
+
+def add_indicator(df, window=20):
+    df["Rolling_Mean"] = df["Close"].rolling(window=window).mean()
+    return df
+
+def add_rsi(df, period=14):
+    delta = df["Close"].diff()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+    avg_gain = gain.rolling(window=period).mean()
+    avg_loss = loss.rolling(window=period).mean()
+    rs = avg_gain / avg_loss
+    df["RSI"] = 100 - (100 / (1 + rs))
+    return df
+
+def generate_signals(df, pct=0.01):
+    df["Position"] = 0
+    df["SMA_200"] = df["Close"].rolling(window=200).mean()
+    df.loc[
+        (df["Close"] < df["Rolling_Mean"] * (1 - pct)) & (df["Close"] > df["SMA_200"]) & (df["RSI"] < 50), "Position"
+    ] = 1
+    df.loc[
+        (df["Close"] > df["Rolling_Mean"] * (1 + pct)) & (df["Close"] > df["SMA_200"]) & (df["RSI"] > 50), "Position"
+    ] = 0
+    df["Signal"] = df["Position"].diff()
+    
+    return df
+
+def calculate_returns(df):
+    df["Daily_Return"] = df["Close"].pct_change()
+    df["Strategy_Return"] = df["Daily_Return"] * df["Position"].shift(1)
+    df["Cumulative_Market"] = (1 + df["Daily_Return"]).cumprod()
+    df["Cumulative_Strategy"] = (1 + df["Strategy_Return"]).cumprod()
+    return df
+
+def calculate_metrics(df):
+    total_days = len(df)
+    years = total_days / 252
+    cagr = (df["Cumulative_Strategy"].iloc[-1] ** (1 / years)) - 1
+    sharpe = (df["Strategy_Return"].mean() / df["Strategy_Return"].std()) * (252 ** 0.5)
+    rolling_max = df["Cumulative_Strategy"].cummax()
+    drawdown = (df["Cumulative_Strategy"] - rolling_max) / rolling_max
+    max_drawdown = drawdown.min()
+    print(f"CAGR: {cagr:.2%}")
+    print(f"Sharpe Ratio: {sharpe:.2f}")
+    print(f"Max Drawdown: {max_drawdown:.2%}")
+
+df = get_ticker("GLD", "2020-01-01", "2025-01-01")
+df = add_indicator(df)
+df = add_rsi(df)
+df = generate_signals(df)
+df = calculate_returns(df)
+calculate_metrics(df)
+
+for pct in [0.005, 0.007, 0.01, 0.015, 0.02]:
+    df_test = df.copy()
+    df_test = get_ticker("GLD", "2020-01-01", "2025-01-01")
+    df_test = add_indicator(df_test)
+    df_test = add_rsi(df_test)
+    df_test = generate_signals(df_test, pct=pct)
+    df_test = calculate_returns(df_test)
+    sharpe = (df_test["Strategy_Return"].mean() / df_test["Strategy_Return"].std()) * (252 ** 0.5)
+    print(f"PCT: {pct:.1%} | Sharpe: {sharpe:.2f}")
+
+    periods = [
+    ("2010-01-01", "2015-01-01"),
+    ("2015-01-01", "2020-01-01"),
+    ("2018-01-01", "2023-01-01"),
+    ("2020-01-01", "2025-01-01"),
+]
+
+for start, end in periods:
+    df_test = get_ticker("GLD", start, end)
+    df_test = add_indicator(df_test)
+    df_test = add_rsi(df_test)
+    df_test = generate_signals(df_test, pct=0.005)
+    df_test = calculate_returns(df_test)
+    sharpe = (df_test["Strategy_Return"].mean() / df_test["Strategy_Return"].std()) * (252 ** 0.5)
+    cagr = (df_test["Cumulative_Strategy"].iloc[-1] ** (1 / (len(df_test) / 252))) - 1
+    print(f"{start} to {end} | CAGR: {cagr:.2%} | Sharpe: {sharpe:.2f}")
